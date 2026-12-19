@@ -1,0 +1,56 @@
+name: Publish Android update manifest
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release tag
+        required: true
+        type: string
+permissions:
+  contents: write
+concurrency:
+  group: frienline-update-manifest
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      SIGNER: ece282dc6df39cb44013956f3a535687327c73b36d9551251b2eb7d375960281
+    steps:
+      - name: Validate the signed APK and publish version.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          encoded_tag=$(jq -rn --arg tag "$RELEASE_TAG" '$tag | @uri')
+          release=$(gh api "repos/$GH_REPO/releases/tags/$encoded_tag")
+          if ! jq -e '(.draft or .prerelease) | not' <<< "$release" >/dev/null; then
+            exit 0
+          fi
+          url=$(jq -er '[.assets[] | select(.name == "FrienLine.apk")] | if length == 1 then .[0].browser_download_url else error("Expected one FrienLine.apk") end' <<< "$release")
+          gh release download --pattern 'FrienLine.apk' -- "$RELEASE_TAG"
+          sdk=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -Vr | head -1)
+          signatures=$("$sdk/apksigner" verify --print-certs FrienLine.apk)
+          [[ $(grep -c 'certificate SHA-256 digest:' <<< "$signatures") == 1 ]]
+          grep -Fx "Signer #1 certificate SHA-256 digest: $SIGNER" <<< "$signatures"
+          badging=$("$sdk/aapt2" dump badging FrienLine.apk)
+          package=$(sed -n "s/^package: name='\([^']*\)' versionCode='\([0-9]*\)' versionName='\([^']*\)'.*/\1 \2 \3/p" <<< "$badging")
+          read -r app code name <<< "$package"
+          [[ $app == ua.frienline.nativeclient && $code =~ ^[1-9][0-9]{0,9}$ && $name =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          size=$(stat -c %s FrienLine.apk)
+          (( size > 0 && size <= 268435456 ))
+          hash=$(sha256sum FrienLine.apk | cut -d' ' -f1)
+          jq -n --argjson versionCode "$code" --arg versionName "$name" --arg apkUrl "$url" \
+            --arg sha256 "$hash" --argjson sizeBytes "$size" \
+            '{versionCode:$versionCode,versionName:$versionName,apkUrl:$apkUrl,sha256:$sha256,sizeBytes:$sizeBytes}' > version.json
+          fields=()
+          if existing=$(gh api "repos/$GH_REPO/contents/version.json"); then
+            current=$(jq -er '.content | gsub("\n";"") | @base64d | fromjson | .versionCode' <<< "$existing")
+            if (( current >= code )); then exit 0; fi
+            fields+=(-f "sha=$(jq -er '.sha' <<< "$existing")")
+          fi
+          gh api --method PUT "repos/$GH_REPO/contents/version.json" \
+            -f "message=Publish Android $name" -f "content=$(base64 -w0 version.json)" "${fields[@]}" --silent
