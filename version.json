@@ -1,7 +1,7 @@
 {
-  "versionCode": 71,
+  "versionCode": 72,
   "versionName": "2.7.0",
-  "apkUrl": "https://github.com/mrzpnik/frienline-updates/releases/download/v2.7.0/FrienLine.apk",
-  "sha256": "eb008e2c21246a1328134e2d45f2283954650015234eb0f11f5fed7ce5e1502b",
-  "sizeBytes": 23820023
+  "apkUrl": "https://github.com/mrzpnik/frienline-updates/releases/download/v2.7.0-build72/FrienLine.apk",
+  "sha256": "10bf9ec3a90e0b7cf3acbad98c21968b89deb0270e43953af7c8dfe0cc2d0d7f",
+  "sizeBytes": 23832311
 }
